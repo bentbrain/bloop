@@ -16,16 +16,23 @@ function getLanguageModel() {
   return typeof LanguageModel === "undefined" ? undefined : LanguageModel
 }
 
-/** Whether Chrome's on-device model can run here: "available", "downloadable", "downloading", "unavailable" or "missing". */
-export async function onDeviceStatus(): Promise<OnDeviceStatus> {
+export type OnDeviceCheck = OnDeviceStatus | "timeout" | "error"
+
+/**
+ * Whether Chrome's on-device model can run in this context: "available",
+ * "downloadable", "downloading", "unavailable" or "missing" (no Prompt API).
+ * "timeout" means the browser didn't answer within `timeoutMs`; some
+ * Chromium builds expose the API but never answer, and a first call from a
+ * web page can take several seconds while Chrome starts the model service.
+ */
+export async function onDeviceStatus(timeoutMs = 3000): Promise<OnDeviceCheck> {
   const model = getLanguageModel()
   if (!model) return "missing"
   try {
-    // Some Chromium builds expose the API but never answer; treat a slow reply as unavailable.
-    const timeout = new Promise<OnDeviceStatus>((resolve) => setTimeout(() => resolve("unavailable"), 3000))
+    const timeout = new Promise<OnDeviceCheck>((resolve) => setTimeout(() => resolve("timeout"), timeoutMs))
     return await Promise.race([model.availability(LANGUAGE_OPTIONS), timeout])
   } catch {
-    return "unavailable"
+    return "error"
   }
 }
 

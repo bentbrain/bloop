@@ -5,7 +5,7 @@ import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmente
 import { SettingRow } from "@/components/ui/setting-row"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
-import { downloadOnDeviceModel, onDeviceStatus, type OnDeviceStatus } from "@/lib/matching/on-device"
+import { downloadOnDeviceModel, onDeviceStatus, type OnDeviceCheck } from "@/lib/matching/on-device"
 import type { VideoStatus } from "@/lib/messages"
 import { densities, matchingModes, type Density, type MatchingMode } from "@/lib/settings"
 import { useSettings } from "./use-settings"
@@ -189,16 +189,18 @@ function describeStatus(status: VideoStatus | null, enabled: boolean): {
   }
 }
 
-const ON_DEVICE_TEXT: Record<OnDeviceStatus, string> = {
+const ON_DEVICE_TEXT: Record<OnDeviceCheck, string> = {
   available: "Gemini Nano is ready. Matching runs on this device.",
   downloadable: "Chrome downloads Gemini Nano once, then matching runs on this device. Keywords are used until then.",
   downloading: "Chrome is downloading Gemini Nano. Keywords are used until it finishes.",
   unavailable: "This device can't run Gemini Nano, so Bloop matches by keywords.",
   missing: "This browser doesn't have Chrome's built-in AI, so Bloop matches by keywords.",
+  timeout: "Chrome didn't say whether Gemini Nano is ready. Bloop matches by keywords until it does.",
+  error: "Chrome reported an error checking Gemini Nano, so Bloop matches by keywords.",
 }
 
 function OnDevicePanel() {
-  const [status, setStatus] = useState<OnDeviceStatus | null>(null)
+  const [status, setStatus] = useState<OnDeviceCheck | null>(null)
   const [progress, setProgress] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
 

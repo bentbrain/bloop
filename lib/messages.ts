@@ -7,7 +7,7 @@ export const statusSchema = z.object({
   phase: z.enum(phases),
   counts: z.object({ timestamp: z.number(), matched: z.number(), chat: z.number(), scanned: z.number() }),
   matcher: z.enum(["off", "keywords", "on-device"]).nullable(),
-  onDevice: z.enum(["available", "downloadable", "downloading", "unavailable", "missing"]).nullable(),
+  onDevice: z.enum(["available", "downloadable", "downloading", "unavailable", "missing", "timeout", "error"]).nullable(),
   progress: z.object({ done: z.number(), total: z.number() }).nullable(),
   note: z.string().nullable(),
 })
