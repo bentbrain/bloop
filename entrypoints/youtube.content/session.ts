@@ -1,0 +1,197 @@
+import { readCachedCues, writeCachedCues } from "@/lib/cache"
+import { cuesFromChat, cuesFromComments, cuesFromMatches, type Cue } from "@/lib/cues"
+import { buildKeywordIndex, matchByKeywords } from "@/lib/matching/keywords"
+import { matchOnDevice, onDeviceStatus } from "@/lib/matching/on-device"
+import { matchCandidates, type CommentMatch } from "@/lib/matching/types"
+import { buildWindows } from "@/lib/matching/windows"
+import { idleStatus, type VideoStatus } from "@/lib/messages"
+import type { MatchingMode, Settings } from "@/lib/settings"
+import { parseChatReplayPage, type ChatMessage } from "@/lib/youtube/chat"
+import type { InnertubeClient } from "@/lib/youtube/client"
+import { parseCommentsPage, type VideoComment } from "@/lib/youtube/comments"
+import { buildTranscriptParams, parseTranscript } from "@/lib/youtube/transcript"
+import { parseWatchNext } from "@/lib/youtube/watch"
+
+const CHAT_LOOKAHEAD_SECONDS = 120
+const CHAT_SEEK_JUMP_SECONDS = 300
+
+/**
+ * Loads everything for one video: comment pages, the transcript for matching,
+ * and live chat replay on demand. Calls `onChange` whenever cues or status change.
+ */
+export class VideoSession {
+  readonly status: VideoStatus
+  private commentCues: Cue[] = []
+  private chatMessages = new Map<string, ChatMessage>()
+  private chatNextToken: string | undefined
+  private chatSeekToken: string | undefined
+  private chatLoadedUntil = 0
+  private chatLoading = false
+  private readonly abort = new AbortController()
+
+  constructor(
+    readonly videoId: string,
+    private readonly settings: Settings,
+    private readonly client: InnertubeClient,
+    private readonly onChange: () => void,
+  ) {
+    this.status = { ...idleStatus, videoId, counts: { ...idleStatus.counts } }
+  }
+
+  get cues(): Cue[] {
+    if (!this.settings.chatReplay || this.chatMessages.size === 0) return this.commentCues
+    return [...this.commentCues, ...cuesFromChat([...this.chatMessages.values()])]
+  }
+
+  dispose() {
+    this.abort.abort()
+  }
+
+  private update(patch: Partial<VideoStatus>) {
+    Object.assign(this.status, patch)
+    this.onChange()
+  }
+
+  async start() {
+    const { signal } = this.abort
+    try {
+      this.update({ phase: "loading" })
+      const [onDevice, watchJson] = await Promise.all([
+        onDeviceStatus(),
+        this.client.post("next", { videoId: this.videoId }, signal),
+      ])
+      this.update({ onDevice })
+      const watch = parseWatchNext(watchJson)
+      this.chatNextToken = watch.chatReplayToken
+
+      const cached = await readCachedCues(this.videoId, this.settings.matching, this.settings.commentPages)
+      if (cached) {
+        this.commentCues = cached.cues
+        this.update({
+          phase: "ready",
+          matcher: cached.matcher,
+          counts: { ...this.status.counts, ...countCues(cached.cues) },
+          note: "Loaded from cache",
+        })
+        return
+      }
+
+      const comments = await this.loadComments(watch.commentsToken, signal)
+      const timestampCues = cuesFromComments(comments)
+      this.commentCues = timestampCues
+      this.update({ counts: { ...this.status.counts, ...countCues(timestampCues), scanned: comments.length } })
+
+      const matcher = await this.match(comments, watch.transcriptParams, timestampCues, signal)
+      this.update({ phase: "ready", matcher, progress: null })
+      await writeCachedCues(this.videoId, this.settings.matching, this.settings.commentPages, this.commentCues, matcher)
+    } catch (error) {
+      if (signal.aborted) return
+      this.update({ phase: "error", note: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  private async loadComments(firstToken: string | undefined, signal: AbortSignal) {
+    const comments: VideoComment[] = []
+    let token = firstToken
+    for (let page = 0; page < this.settings.commentPages && token; page++) {
+      const json = await this.client.post("next", { continuation: token }, signal)
+      const parsed = parseCommentsPage(json, this.videoId)
+      comments.push(...parsed.comments)
+      token = parsed.nextToken
+      this.commentCues = cuesFromComments(comments)
+      this.update({ counts: { ...this.status.counts, ...countCues(this.commentCues), scanned: comments.length } })
+    }
+    return comments
+  }
+
+  private async match(
+    comments: VideoComment[],
+    transcriptParams: string | undefined,
+    timestampCues: Cue[],
+    signal: AbortSignal,
+  ): Promise<MatchingMode> {
+    const mode = this.settings.matching
+    const candidates = matchCandidates(comments)
+    if (mode === "off" || candidates.length === 0) return "off"
+
+    this.update({ phase: "matching" })
+    const transcript = parseTranscript(
+      await this.client
+        .post("get_panel", {
+          panelId: "PAmodern_transcript_view",
+          params: transcriptParams ?? buildTranscriptParams(this.videoId),
+        }, signal)
+        .catch(() => null),
+    )
+    if (transcript.length === 0) {
+      this.update({ note: "No transcript for this video, so only timestamped comments appear" })
+      return "off"
+    }
+    const index = buildKeywordIndex(buildWindows(transcript))
+    const publish = (matches: CommentMatch[]) => {
+      this.commentCues = [...timestampCues, ...cuesFromMatches(matches)]
+      this.update({ counts: { ...this.status.counts, matched: matches.length } })
+    }
+
+    if (mode === "on-device" && this.status.onDevice === "available") {
+      const found: CommentMatch[] = []
+      try {
+        await matchOnDevice({
+          index,
+          comments: candidates,
+          signal,
+          onMatches: (batch, done, total) => {
+            found.push(...batch)
+            publish(found)
+            this.update({ progress: { done, total } })
+          },
+        })
+        return "on-device"
+      } catch (error) {
+        if (signal.aborted) throw error
+        this.update({ note: `On-device AI stopped (${error instanceof Error ? error.message : "unknown error"}), so keywords were used` })
+      }
+    } else if (mode === "on-device") {
+      this.update({ note: "Chrome's on-device AI isn't ready, so keywords were used" })
+    }
+
+    publish(matchByKeywords(index, candidates))
+    return "keywords"
+  }
+
+  /** Loads live chat replay pages so messages up to two minutes ahead of `time` are ready. */
+  async ensureChat(time: number) {
+    if (!this.settings.chatReplay || this.chatLoading || this.abort.signal.aborted) return
+    if (!this.chatNextToken && !this.chatSeekToken) return
+    if (this.chatLoadedUntil >= time + CHAT_LOOKAHEAD_SECONDS) return
+    this.chatLoading = true
+    try {
+      const seeking = time > this.chatLoadedUntil + CHAT_SEEK_JUMP_SECONDS && this.chatSeekToken
+      const token = seeking ? this.chatSeekToken : this.chatNextToken
+      if (!token) return
+      const json = await this.client.post(
+        "live_chat/get_live_chat_replay",
+        { continuation: token, currentPlayerState: { playerOffsetMs: String(Math.floor((seeking ? time : this.chatLoadedUntil) * 1000)) } },
+        this.abort.signal,
+      )
+      const page = parseChatReplayPage(json)
+      for (const message of page.messages) this.chatMessages.set(message.id, message)
+      const lastTime = page.messages.at(-1)?.time
+      this.chatNextToken = page.nextToken
+      this.chatSeekToken = page.seekToken ?? this.chatSeekToken
+      this.chatLoadedUntil = lastTime !== undefined ? Math.max(lastTime, seeking ? time : this.chatLoadedUntil) : Infinity
+      this.update({ counts: { ...this.status.counts, chat: cuesFromChat([...this.chatMessages.values()]).length } })
+    } catch {
+      this.chatNextToken = undefined
+    } finally {
+      this.chatLoading = false
+    }
+  }
+}
+
+function countCues(cues: Cue[]) {
+  return {
+    timestamp: cues.filter((c) => c.source === "timestamp").length,
+    matched: cues.filter((c) => c.source === "on-device" || c.source === "keywords").length,
+  }
+}

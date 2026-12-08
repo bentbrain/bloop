@@ -1,0 +1,79 @@
+@import "@ui-sdk/core/layer.css";
+@import "tailwindcss";
+
+@theme {
+  --font-bubble: "Arial Rounded MT Bold", "Nunito", "Varela Round", "Helvetica Neue", Arial, sans-serif;
+
+  --color-tone-cyan: #00b4e0;
+  --color-tone-cyan-soft: #e2f7fd;
+  --color-tone-cyan-ink: #006f8c;
+  --color-tone-magenta: #e5007d;
+  --color-tone-magenta-soft: #fde6f2;
+  --color-tone-magenta-ink: #a1005a;
+  --color-tone-yellow: #ffc400;
+  --color-tone-yellow-soft: #fff6d6;
+  --color-tone-yellow-ink: #8a6400;
+  --color-tone-lime: #5fbf16;
+  --color-tone-lime-soft: #ebf8e1;
+  --color-tone-lime-ink: #3b7a0b;
+  --color-tone-orange: #ff6a13;
+  --color-tone-orange-soft: #fff0e6;
+  --color-tone-orange-ink: #b04300;
+
+  --color-surface: #141019;
+  --color-surface-raised: #1f1926;
+  --color-surface-line: #3a3144;
+  --color-ink: #fbf7ff;
+  --color-ink-muted: #b8adc4;
+  --color-accent: #ffc400;
+  --color-accent-ink: #1a1200;
+
+  --animate-bubble-in: bubble-in 440ms cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  --animate-bubble-out: bubble-out 200ms ease-in both;
+  --animate-dot-in: dot-in 220ms cubic-bezier(0.2, 1.6, 0.4, 1) both;
+
+  @keyframes bubble-in {
+    0% {
+      scale: 0;
+      opacity: 0;
+    }
+    55% {
+      scale: 1.12;
+      opacity: 1;
+    }
+    78% {
+      scale: 0.96;
+    }
+    100% {
+      scale: 1;
+      opacity: 1;
+    }
+  }
+
+  @keyframes bubble-out {
+    from {
+      scale: 1;
+      opacity: 1;
+    }
+    to {
+      scale: 0;
+      opacity: 0;
+    }
+  }
+
+  @keyframes dot-in {
+    from {
+      scale: 0;
+    }
+    to {
+      scale: 1;
+    }
+  }
+}
+
+@layer base {
+  body {
+    background-color: var(--color-surface);
+    color: var(--color-ink);
+  }
+}
