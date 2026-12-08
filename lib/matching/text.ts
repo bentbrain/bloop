@@ -10,7 +10,8 @@ const STOPWORDS = new Set(
   way we we'd we'll we're we've well were weren't what what's when when's where where's which while who who's whom
   why why's will with won't would wouldn't yeah yes yet you you'd you'll you're you've your yours yourself
   yourselves gonna wanna gotta know make made makes see seen thanks thank love loved great good best part guy guys
-  man people time times actually always never going channel content watched`.split(/\s+/),
+  man people time times actually always never going channel content watched wow omg haha hahaha bro dude
+  yay ooh damn nice cool awesome`.split(/\s+/),
 )
 
 function stem(word: string) {

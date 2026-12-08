@@ -87,7 +87,7 @@ export function App() {
           <Slider
             thumbLabel="Pages of comments to read"
             min={1}
-            max={25}
+            max={50}
             step={1}
             value={settings.commentPages}
             onValueCommit={(value) => update({ commentPages: firstNumber(value) })}
@@ -172,10 +172,11 @@ function describeStatus(status: VideoStatus | null, enabled: boolean): {
       return { headline: "Reading comments…", detail: `${counts.scanned} read so far`, progress: null }
     case "matching": {
       const p = status.progress
+      if (!p) return { headline: "Matching comments to the transcript…", detail: parts.join(" · "), progress: null }
       return {
-        headline: "Matching comments to the transcript…",
-        detail: p ? `${p.done} of ${p.total} comments checked` : parts.join(" · "),
-        progress: p ? (p.done / p.total) * 100 : null,
+        headline: "Gemini Nano is placing more comments…",
+        detail: [`${p.done} of ${p.total} checked`, ...parts].join(" · "),
+        progress: p.total ? (p.done / p.total) * 100 : null,
       }
     }
     case "ready":

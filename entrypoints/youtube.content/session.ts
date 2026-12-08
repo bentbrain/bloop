@@ -1,6 +1,7 @@
 import { readCachedCues, writeCachedCues } from "@/lib/cache"
 import { cuesFromChat, cuesFromComments, cuesFromMatches, type Cue } from "@/lib/cues"
 import { buildKeywordIndex, matchByKeywords } from "@/lib/matching/keywords"
+import { mergeMatches, selectForOnDevice } from "@/lib/matching/merge"
 import { matchOnDevice, onDeviceStatus } from "@/lib/matching/on-device"
 import { matchCandidates, type CommentMatch } from "@/lib/matching/types"
 import { buildWindows } from "@/lib/matching/windows"
@@ -133,30 +134,42 @@ export class VideoSession {
       this.update({ counts: { ...this.status.counts, matched: matches.length } })
     }
 
-    if (mode === "on-device" && this.status.onDevice === "available") {
-      const found: CommentMatch[] = []
-      try {
-        await matchOnDevice({
-          index,
-          comments: candidates,
-          signal,
-          onMatches: (batch, done, total) => {
-            found.push(...batch)
-            publish(found)
-            this.update({ progress: { done, total } })
-          },
-        })
-        return "on-device"
-      } catch (error) {
-        if (signal.aborted) throw error
-        this.update({ note: `On-device AI stopped (${error instanceof Error ? error.message : "unknown error"}), so keywords were used` })
-      }
-    } else if (mode === "on-device") {
+    // Keyword matches take milliseconds, so they go on screen straight away.
+    const keywordMatches = matchByKeywords(index, candidates)
+    publish(keywordMatches)
+    if (mode === "keywords") return "keywords"
+    if (this.status.onDevice !== "available") {
       this.update({ note: "Chrome's on-device AI isn't ready, so keywords were used" })
+      return "keywords"
     }
 
-    publish(matchByKeywords(index, candidates))
-    return "keywords"
+    // Gemini Nano then checks the comments keywords missed or placed weakly, and its verdicts replace theirs.
+    const toCheck = selectForOnDevice(candidates, keywordMatches)
+    if (toCheck.length === 0) return "keywords"
+    const verdicts = new Map<string, CommentMatch | null>()
+    const started = performance.now()
+    this.update({ progress: { done: 0, total: toCheck.length } })
+    try {
+      await matchOnDevice({
+        index,
+        comments: toCheck,
+        signal,
+        onBatch: ({ checked, matches }, done, total) => {
+          for (const comment of checked) verdicts.set(comment.id, null)
+          for (const match of matches) verdicts.set(match.comment.id, match)
+          publish(mergeMatches(keywordMatches, verdicts))
+          this.update({ progress: { done, total } })
+        },
+      })
+      const seconds = Math.round((performance.now() - started) / 1000)
+      this.update({ note: `Gemini Nano checked ${toCheck.length} comments in ${seconds} s` })
+      return "on-device"
+    } catch (error) {
+      if (signal.aborted) throw error
+      const reason = error instanceof Error ? error.message : "unknown error"
+      this.update({ note: `On-device AI stopped (${reason}), so the rest were matched by keywords` })
+      return "keywords"
+    }
   }
 
   /** Loads live chat replay pages so messages up to two minutes ahead of `time` are ready. */

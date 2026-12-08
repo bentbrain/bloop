@@ -71,7 +71,12 @@ const RESPONSE_CONSTRAINT = {
 }
 
 const SECTION_CHARS = 260
-const BATCH_SIZE = 6
+/** Comments per prompt when the transcript sits in the session and each prompt carries only comments. */
+const FULL_TRANSCRIPT_BATCH = 15
+/** Comments per prompt when each prompt carries its own shortlist of transcript sections. */
+const SHORTLIST_BATCH = 8
+/** Room left in the context window for one batch of comments and the model's answer. */
+const BATCH_RESERVE_TOKENS = 2200
 
 function sectionLine(window: TranscriptWindow) {
   const text = window.text.length > SECTION_CHARS ? `${window.text.slice(0, SECTION_CHARS)}…` : window.text
@@ -82,10 +87,8 @@ function estimateTokens(text: string) {
   return Math.ceil(text.length / 3.5)
 }
 
-/** Sections to show the model: the whole transcript if it fits, otherwise the best keyword candidates per comment. */
-function sectionsFor(index: KeywordIndex, batch: VideoComment[], budgetTokens: number) {
-  const all = index.windows
-  if (estimateTokens(all.map(sectionLine).join("\n")) <= budgetTokens) return all
+/** For transcripts too long to hold in the session: the best keyword candidates for each comment in a batch. */
+function shortlistFor(index: KeywordIndex, batch: VideoComment[], budgetTokens: number) {
   const chosen = new Map<number, TranscriptWindow>()
   for (let rank = 0; rank < 4; rank++) {
     for (const comment of batch) {
@@ -98,45 +101,69 @@ function sectionsFor(index: KeywordIndex, batch: VideoComment[], budgetTokens: n
   return [...chosen.values()].sort((a, b) => a.start - b.start)
 }
 
+function commentLines(batch: VideoComment[]) {
+  return batch.map((c, i) => `(${i + 1}) ${c.text.replace(/\s+/g, " ").slice(0, 300)}`)
+}
+
+const ANSWER_FORMAT = `Return {"matches": [{"comment": <comment number>, "section": <section id or -1>}]} with one entry per comment.`
+
+export interface OnDeviceBatch {
+  /** Every comment in the batch, matched or not. */
+  checked: VideoComment[]
+  matches: CommentMatch[]
+}
+
 export interface OnDeviceOptions {
   index: KeywordIndex
   comments: VideoComment[]
   signal: AbortSignal
-  onMatches: (matches: CommentMatch[], done: number, total: number) => void
+  onBatch: (batch: OnDeviceBatch, done: number, total: number) => void
 }
 
 /**
- * Places comments with Gemini Nano. Each batch of comments goes to a fresh
- * clone of a session that holds the instructions, so earlier batches don't
- * eat into the context window.
+ * Places comments with Gemini Nano.
+ *
+ * When the transcript fits, it goes into the session's system prompt once and
+ * every batch runs on a clone of that session, so each prompt carries only
+ * comments. Longer transcripts fall back to sending each batch with a keyword
+ * shortlist of sections.
  */
-export async function matchOnDevice({ index, comments, signal, onMatches }: OnDeviceOptions) {
+export async function matchOnDevice({ index, comments, signal, onBatch }: OnDeviceOptions) {
   const model = getLanguageModel()
   if (!model) throw new Error("Chrome's built-in AI isn't available on this page.")
-  const base = await model.create({
+
+  const probe = await model.create({
     ...LANGUAGE_OPTIONS,
     initialPrompts: [{ role: "system", content: SYSTEM_PROMPT }],
     signal,
   })
+  const contextWindow = probe.contextWindow ?? probe.inputQuota ?? 4096
+  const systemTokens = probe.contextUsage ?? probe.inputUsage ?? 300
+  const transcript = index.windows.map(sectionLine).join("\n")
+  const fullTranscript = estimateTokens(transcript) <= contextWindow - systemTokens - BATCH_RESERVE_TOKENS
+
+  let base = probe
+  if (fullTranscript) {
+    probe.destroy()
+    base = await model.create({
+      ...LANGUAGE_OPTIONS,
+      initialPrompts: [{ role: "system", content: `${SYSTEM_PROMPT}\n\nTranscript sections:\n${transcript}` }],
+      signal,
+    })
+  }
+
   try {
-    const window = base.contextWindow ?? base.inputQuota ?? 4096
-    const used = base.contextUsage ?? base.inputUsage ?? 300
-    const budget = Math.max(800, Math.floor((window - used) * 0.6) - 400)
+    const batchSize = fullTranscript ? FULL_TRANSCRIPT_BATCH : SHORTLIST_BATCH
+    const shortlistBudget = Math.max(800, Math.floor((contextWindow - systemTokens) * 0.6) - 400)
     const results: CommentMatch[] = []
-    for (let start = 0; start < comments.length; start += BATCH_SIZE) {
+    for (let start = 0; start < comments.length; start += batchSize) {
       signal.throwIfAborted()
-      const batch = comments.slice(start, start + BATCH_SIZE)
-      const sections = sectionsFor(index, batch, budget)
-      if (sections.length === 0) continue
-      const prompt = [
-        "Transcript sections:",
-        ...sections.map(sectionLine),
-        "",
-        "Comments:",
-        ...batch.map((c, i) => `(${i + 1}) ${c.text.replace(/\s+/g, " ").slice(0, 300)}`),
-        "",
-        `Return {"matches": [{"comment": <comment number>, "section": <section id or -1>}]} with one entry per comment.`,
-      ].join("\n")
+      const batch = comments.slice(start, start + batchSize)
+      const sections = fullTranscript ? index.windows : shortlistFor(index, batch, shortlistBudget)
+      const prompt = fullTranscript
+        ? ["Comments:", ...commentLines(batch), "", ANSWER_FORMAT].join("\n")
+        : ["Transcript sections:", ...sections.map(sectionLine), "", "Comments:", ...commentLines(batch), "", ANSWER_FORMAT].join("\n")
+
       const session = await base.clone({ signal })
       let raw: string
       try {
@@ -144,19 +171,20 @@ export async function matchOnDevice({ index, comments, signal, onMatches }: OnDe
       } finally {
         session.destroy()
       }
+
+      const matches: CommentMatch[] = []
       const parsed = responseSchema.safeParse(safeJson(raw))
-      const batchMatches: CommentMatch[] = []
       if (parsed.success) {
         const allowed = new Map(sections.map((s) => [s.id, s]))
         for (const { comment: number, section } of parsed.data.matches) {
           const comment = batch[number - 1]
           const target = allowed.get(section)
-          if (!comment || !target) continue
-          batchMatches.push({ comment, time: pickTimeInWindow(target, comment.text), method: "on-device" })
+          if (!comment || !target || matches.some((m) => m.comment === comment)) continue
+          matches.push({ comment, time: pickTimeInWindow(target, comment.text), method: "on-device" })
         }
       }
-      results.push(...batchMatches)
-      onMatches(batchMatches, Math.min(start + BATCH_SIZE, comments.length), comments.length)
+      results.push(...matches)
+      onBatch({ checked: batch, matches }, Math.min(start + batchSize, comments.length), comments.length)
     }
     return results
   } finally {

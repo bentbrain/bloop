@@ -8,8 +8,8 @@ export interface CommentMatch {
   method: MatchMethod
 }
 
-/** Comments worth placing on the timeline: no timestamp of their own, a sentence or two long, no links. */
-export function matchCandidates(comments: VideoComment[], limit = 150) {
+/** Comments worth placing on the timeline: no timestamp of their own, a sentence or two long, no links. Most liked first. */
+export function matchCandidates(comments: VideoComment[]) {
   return comments
     .filter((c) => c.timestamps.length === 0)
     .filter((c) => {
@@ -17,5 +17,4 @@ export function matchCandidates(comments: VideoComment[], limit = 150) {
       return length >= 12 && length <= 320 && !/https?:\/\//i.test(c.text)
     })
     .sort((a, b) => b.likes - a.likes)
-    .slice(0, limit)
 }
