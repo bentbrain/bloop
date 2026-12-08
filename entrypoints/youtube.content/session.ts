@@ -2,7 +2,7 @@ import { readCachedCues, writeCachedCues } from "@/lib/cache"
 import { cuesFromChat, cuesFromComments, cuesFromMatches, type Cue } from "@/lib/cues"
 import { buildKeywordIndex, matchByKeywords } from "@/lib/matching/keywords"
 import { mergeMatches, selectForOnDevice } from "@/lib/matching/merge"
-import { matchOnDevice, onDeviceStatus } from "@/lib/matching/on-device"
+import { matchOnDevice, onDeviceStatus, type OnDeviceCheck } from "@/lib/matching/on-device"
 import { matchCandidates, type CommentMatch } from "@/lib/matching/types"
 import { buildWindows } from "@/lib/matching/windows"
 import { idleStatus, type VideoStatus } from "@/lib/messages"
@@ -14,6 +14,17 @@ import { buildTranscriptParams, parseTranscript } from "@/lib/youtube/transcript
 import { parseWatchNext } from "@/lib/youtube/watch"
 
 const CHAT_LOOKAHEAD_SECONDS = 120
+const ON_DEVICE_CHECK_TIMEOUT_MS = 20_000
+
+const ON_DEVICE_REASON: Record<OnDeviceCheck, string> = {
+  available: "ready",
+  downloadable: "the model isn't downloaded yet",
+  downloading: "the model is still downloading",
+  unavailable: "Chrome says this device can't run it",
+  missing: "the Prompt API isn't exposed to this page",
+  timeout: "Chrome didn't answer within 20 seconds",
+  error: "Chrome reported an error",
+}
 const CHAT_SEEK_JUMP_SECONDS = 300
 
 /**
@@ -29,6 +40,7 @@ export class VideoSession {
   private chatLoadedUntil = 0
   private chatLoading = false
   private readonly abort = new AbortController()
+  private onDeviceCheck: Promise<OnDeviceCheck | null> = Promise.resolve(null)
 
   constructor(
     readonly videoId: string,
@@ -57,12 +69,10 @@ export class VideoSession {
     const { signal } = this.abort
     try {
       this.update({ phase: "loading" })
-      const [onDevice, watchJson] = await Promise.all([
-        onDeviceStatus(),
-        this.client.post("next", { videoId: this.videoId }, signal),
-      ])
-      this.update({ onDevice })
-      const watch = parseWatchNext(watchJson)
+      // Ask early but only wait for the answer when matching starts, after the comments load.
+      this.onDeviceCheck =
+        this.settings.matching === "on-device" ? onDeviceStatus(ON_DEVICE_CHECK_TIMEOUT_MS) : Promise.resolve(null)
+      const watch = parseWatchNext(await this.client.post("next", { videoId: this.videoId }, signal))
       this.chatNextToken = watch.chatReplayToken
 
       const cached = await readCachedCues(this.videoId, this.settings.matching, this.settings.commentPages)
@@ -138,8 +148,10 @@ export class VideoSession {
     const keywordMatches = matchByKeywords(index, candidates)
     publish(keywordMatches)
     if (mode === "keywords") return "keywords"
-    if (this.status.onDevice !== "available") {
-      this.update({ note: "Chrome's on-device AI isn't ready, so keywords were used" })
+    const onDevice = await this.onDeviceCheck
+    this.update({ onDevice })
+    if (onDevice !== "available") {
+      this.update({ note: `Gemini Nano isn't available on this page (${ON_DEVICE_REASON[onDevice ?? "error"]}), so keywords were used` })
       return "keywords"
     }
 
