@@ -1,4 +1,4 @@
-import { features } from "./text"
+import { features, tokenize } from "./text"
 import type { CommentMatch } from "./types"
 import type { TranscriptWindow } from "./windows"
 import type { VideoComment } from "../youtube/comments"
@@ -84,9 +84,11 @@ export function pickTimeInWindow(window: TranscriptWindow, text: string) {
 }
 
 const MIN_SCORE = 0.14
+/** A keyword match this clear is trusted as is; weaker ones are worth a second look from Gemini Nano. */
+const STRONG_SCORE = 0.35
 
 /** Comments about the video as a whole, the creator or the viewer, which keyword overlap tends to misplace. */
-const META_COMMENT =
+export const META_COMMENT =
   /\b(years? ago|years? later|in 20\d\d|20\d\d|thank(s| you)|subscribe|this (video|channel|series|playlist)|your (videos?|channel|lessons?|content|work)|(best|great|amazing) (video|explanation|intro|introduction|teacher|channel)|college|university|my (exam|class|course))\b/i
 
 /**
@@ -94,8 +96,8 @@ const META_COMMENT =
  * confident matches: at least two shared words that are specific to part of
  * the video (or one rare, long word) and a clear winner over the next best window.
  */
-export function matchByKeywords(index: KeywordIndex, comments: VideoComment[]): CommentMatch[] {
-  const matches: CommentMatch[] = []
+export function matchByKeywords(index: KeywordIndex, comments: VideoComment[]): KeywordMatch[] {
+  const matches: KeywordMatch[] = []
   for (const comment of comments) {
     if (META_COMMENT.test(comment.text)) continue
     const [best, second] = rankWindows(index, comment.text)
@@ -104,7 +106,18 @@ export function matchByKeywords(index: KeywordIndex, comments: VideoComment[]): 
     const words = best.shared.filter((f) => !f.includes("_") && (index.idf.get(f) ?? 0) >= index.distinctiveIdf)
     const rareWord = words.some((f) => f.length >= 5 && (index.idf.get(f) ?? 0) >= index.maxIdf * 0.85)
     if (words.length < 2 && !rareWord) continue
-    matches.push({ comment, time: pickTimeInWindow(best.window, comment.text), method: "keywords" })
+    const strong = best.score >= STRONG_SCORE && words.length >= 2 && (!second || second.score <= best.score * 0.6)
+    matches.push({ comment, time: pickTimeInWindow(best.window, comment.text), method: "keywords", strong })
   }
   return matches
+}
+
+export interface KeywordMatch extends CommentMatch {
+  /** High score, two or more specific shared words and a wide margin over the runner-up. */
+  strong: boolean
+}
+
+/** Whether a comment has enough content words to point at a moment at all. */
+export function hasSpecificContent(comment: VideoComment) {
+  return new Set(tokenize(comment.text)).size >= 2
 }

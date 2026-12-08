@@ -9,7 +9,7 @@ export const settingsSchema = z.object({
   sound: z.boolean().catch(true),
   density: z.enum(densities).catch("normal"),
   bubbleSeconds: z.number().min(3).max(12).catch(7),
-  commentPages: z.number().int().min(1).max(25).catch(10),
+  commentPages: z.number().int().min(1).max(50).catch(25),
   chatReplay: z.boolean().catch(true),
   matching: z.enum(matchingModes).catch("on-device"),
 })
