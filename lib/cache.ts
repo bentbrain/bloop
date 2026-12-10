@@ -3,7 +3,7 @@ import { browser, storage } from "#imports"
 import type { Cue } from "./cues"
 import type { MatchingMode } from "./settings"
 
-const CACHE_VERSION = 1
+const CACHE_VERSION = 3
 const MAX_AGE_MS = 6 * 60 * 60 * 1000
 
 const cueSchema = z.object({
@@ -14,6 +14,8 @@ const cueSchema = z.object({
   likes: z.number(),
   source: z.enum(["timestamp", "on-device", "keywords", "chat"]),
   paid: z.string().optional(),
+  commentId: z.string().optional(),
+  emojis: z.record(z.string(), z.object({ url: z.string(), label: z.string() })).optional(),
 })
 
 const entrySchema = z.object({
