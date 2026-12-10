@@ -2,7 +2,7 @@ import type { Density, Settings } from "./settings"
 import { clipText, hashString } from "./utils"
 import type { CommentMatch } from "./matching/types"
 import type { ChatMessage } from "./youtube/chat"
-import { timedSnippets, type VideoComment } from "./youtube/comments"
+import { timedSnippets, type CommentEmoji, type VideoComment } from "./youtube/comments"
 
 export type CueSource = "timestamp" | "on-device" | "keywords" | "chat"
 
@@ -14,6 +14,10 @@ export interface Cue {
   likes: number
   source: CueSource
   paid?: string
+  /** The YouTube comment this cue came from. Chat cues have none. */
+  commentId?: string
+  /** Images for the YouTube emoji placeholders in `text`. */
+  emojis?: Record<string, CommentEmoji>
 }
 
 export interface ScheduledCue extends Cue {
@@ -29,17 +33,27 @@ export const SLOT_COUNT = 6
 export const TONE_COUNT = 5
 const MAX_TEXT = 150
 
+/** The comment's emoji that appear in `text`, or nothing when none do. */
+function emojisIn(text: string, emojis: VideoComment["emojis"]) {
+  if (!emojis) return {}
+  const used = Object.entries(emojis).filter(([char]) => text.includes(char))
+  return used.length > 0 ? { emojis: Object.fromEntries(used) } : {}
+}
+
 export function cuesFromComments(comments: VideoComment[]): Cue[] {
   const cues: Cue[] = []
   for (const comment of comments) {
     timedSnippets(comment).forEach((snippet, i) => {
+      const text = clipText(snippet.text, MAX_TEXT)
       cues.push({
         id: `${comment.id}#${i}`,
         time: snippet.seconds,
-        text: clipText(snippet.text, MAX_TEXT),
+        text,
         author: comment.author,
         likes: comment.likes,
         source: "timestamp",
+        commentId: comment.id,
+        ...emojisIn(text, comment.emojis),
       })
     })
   }
@@ -47,14 +61,19 @@ export function cuesFromComments(comments: VideoComment[]): Cue[] {
 }
 
 export function cuesFromMatches(matches: CommentMatch[]): Cue[] {
-  return matches.map(({ comment, time, method }) => ({
-    id: comment.id,
-    time,
-    text: clipText(comment.text, MAX_TEXT),
-    author: comment.author,
-    likes: comment.likes,
-    source: method,
-  }))
+  return matches.map(({ comment, time, method }) => {
+    const text = clipText(comment.text, MAX_TEXT)
+    return {
+      id: comment.id,
+      time,
+      text,
+      author: comment.author,
+      likes: comment.likes,
+      source: method,
+      commentId: comment.id,
+      ...emojisIn(text, comment.emojis),
+    }
+  })
 }
 
 const CHAT_BUCKET_SECONDS = 20

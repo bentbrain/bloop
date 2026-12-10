@@ -6,8 +6,9 @@ import { idleStatus, statusRequestSchema } from "@/lib/messages"
 import { loadSettings, watchSettings } from "@/lib/settings"
 import { playBloop } from "@/lib/sound"
 import { InnertubeClient, readClientConfigFromDocument } from "@/lib/youtube/client"
+import { CommentLiker, LikeError } from "@/lib/youtube/like"
 import { VideoSession } from "./session"
-import { createStore, type OverlayState, type VisibleCue } from "./store"
+import { createStore, type LikeState, type OverlayActions, type OverlayState, type VisibleCue } from "./store"
 
 const LEAVE_SECONDS = 0.25
 
@@ -32,10 +33,60 @@ export default defineContentScript({
   async main(ctx) {
     let settings = await loadSettings()
     const client = new InnertubeClient(readClientConfigFromDocument(document), location.origin)
-    const overlay = createStore<OverlayState>({ visible: [], hidden: true })
+    const liker = new CommentLiker(client, () => document.cookie, location.origin)
+    const overlay = createStore<OverlayState>({
+      visible: [],
+      hidden: true,
+      videoId: null,
+      canLike: liker.available,
+      likes: {},
+    })
     let session: VideoSession | null = null
     let schedule: ScheduledCue[] = []
     let lastTime = 0
+    // Bubbles the viewer is pointing at stay up. When let go, they leave from that moment.
+    const held = new Set<string>()
+    const releasedAt = new Map<string, number>()
+
+    const setLike = (commentId: string, like: LikeState) => {
+      const current = overlay.get()
+      overlay.set({ ...current, likes: { ...current.likes, [commentId]: like } })
+    }
+
+    const actions: OverlayActions = {
+      toggleLike(commentId) {
+        const videoId = session?.videoId
+        const current = overlay.get().likes[commentId] ?? { liked: false, pending: false, delta: 0 }
+        if (!videoId || current.pending) return
+        setLike(commentId, { ...current, pending: true, error: undefined })
+        void (async () => {
+          try {
+            const before = await liker.liked(videoId, commentId)
+            const liked = await liker.setLiked(videoId, commentId, !current.liked)
+            setLike(commentId, { liked, pending: false, delta: current.delta + Number(liked) - Number(before) })
+          } catch (error) {
+            // LikeError messages tell the viewer what to do. Anything else is a failed request.
+            const message = error instanceof LikeError ? error.message : "Like failed. Try again."
+            setLike(commentId, { ...current, pending: false, error: message })
+          }
+        })()
+      },
+      hold(cueId, isHeld) {
+        if (isHeld) {
+          held.add(cueId)
+          releasedAt.delete(cueId)
+        } else if (held.delete(cueId)) {
+          releasedAt.set(cueId, videoElement()?.currentTime ?? 0)
+        }
+      },
+      openedComment() {
+        videoElement()?.pause()
+      },
+    }
+
+    /** When a cue leaves: its scheduled end, or later if the viewer held it. */
+    const endOf = (cue: ScheduledCue) =>
+      held.has(cue.id) ? Infinity : Math.max(cue.end, releasedAt.get(cue.id) ?? -Infinity)
 
     const reschedule = () => {
       schedule = session ? scheduleCues(session.cues, settings) : []
@@ -47,7 +98,9 @@ export default defineContentScript({
       session?.dispose()
       session = null
       schedule = []
-      overlay.set({ visible: [], hidden: true })
+      held.clear()
+      releasedAt.clear()
+      overlay.set({ ...overlay.get(), visible: [], hidden: true, videoId, likes: {} })
       if (!videoId) return
       const next = new VideoSession(videoId, settings, client, () => {
         if (session === next) reschedule()
@@ -63,7 +116,7 @@ export default defineContentScript({
       append: "last",
       onMount(container) {
         const root = createRoot(container)
-        root.render(<PopOverlay store={overlay} />)
+        root.render(<PopOverlay store={overlay} actions={actions} />)
         return root
       },
       onRemove(root) {
@@ -110,8 +163,8 @@ export default defineContentScript({
         const t = video.currentTime
         void session?.ensureChat(t)
         visible = schedule
-          .filter((cue) => t >= cue.start && t < cue.end + LEAVE_SECONDS)
-          .map((cue) => ({ cue, leaving: t >= cue.end }))
+          .filter((cue) => t >= cue.start && t < endOf(cue) + LEAVE_SECONDS)
+          .map((cue) => ({ cue, leaving: t >= endOf(cue) }))
         const jumped = Math.abs(t - lastTime) > 1
         const previous = new Set(overlay.get().visible.map((v) => v.cue.id))
         const arrived = visible.some((v) => !v.leaving && !previous.has(v.cue.id))
@@ -120,7 +173,7 @@ export default defineContentScript({
       }
       const current = overlay.get()
       if (current.hidden !== hidden || !sameVisible(current.visible, visible)) {
-        overlay.set({ visible, hidden })
+        overlay.set({ ...current, visible, hidden })
       }
       requestAnimationFrame(tick)
     }

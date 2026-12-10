@@ -109,7 +109,7 @@ function shortlistFor(index: KeywordIndex, batch: VideoComment[], budgetTokens: 
 }
 
 function commentLines(batch: VideoComment[]) {
-  return batch.map((c, i) => `(${i + 1}) ${c.text.replace(/\s+/g, " ").slice(0, 300)}`)
+  return batch.map((c, i) => `(${i + 1}) ${c.text.replace(/[\ue000-\uf8ff]/g, "").replace(/\s+/g, " ").slice(0, 300)}`)
 }
 
 const ANSWER_FORMAT = `Return {"matches": [{"comment": <comment number>, "section": <section id or -1>}]} with one entry per comment.`

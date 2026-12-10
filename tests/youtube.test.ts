@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import { cuesFromComments } from "@/lib/cues"
 import { parseChatReplayPage } from "@/lib/youtube/chat"
 import { parseCommentsPage, parseCount, timedSnippets, type VideoComment } from "@/lib/youtube/comments"
 import { buildTranscriptParams, parseTranscript } from "@/lib/youtube/transcript"
@@ -256,5 +257,71 @@ describe("parseWatchNext", () => {
       ],
     }
     expect(parseWatchNext(json)).toEqual({ commentsToken: "COMMENTS", transcriptParams: "PARAMS", chatReplayToken: "CHAT" })
+  })
+})
+
+describe("YouTube emoji in comments", () => {
+  function emojiRun(startIndex: number, length: number, url: string, label: string) {
+    return {
+      startIndex,
+      length,
+      element: {
+        type: { imageType: { image: { sources: [{ url, width: 16 }, { url: `${url}?big`, width: 48 }] } } },
+        properties: { accessibilityProperties: { label } },
+      },
+    }
+  }
+
+  const text = ":face-purple-crying: 1:05 that face :face-purple-crying::face-purple-crying: 😂"
+  const second = text.indexOf("::") + 1
+  const page = {
+    frameworkUpdates: {
+      entityBatchUpdate: {
+        mutations: [
+          {
+            payload: {
+              commentEntityPayload: {
+                properties: {
+                  commentId: "E",
+                  content: {
+                    content: text,
+                    commandRuns: [
+                      {
+                        startIndex: text.indexOf("1:05"),
+                        length: 4,
+                        onTap: { innertubeCommand: { watchEndpoint: { videoId: "vid", startTimeSeconds: 65 } } },
+                      },
+                    ],
+                    attachmentRuns: [
+                      emojiRun(0, 20, "https://yt3.ggpht.com/crying", ":face-purple-crying:"),
+                      emojiRun(text.indexOf(":face", 1), 20, "https://yt3.ggpht.com/crying", ":face-purple-crying:"),
+                      emojiRun(second, 20, "https://yt3.ggpht.com/crying", ":face-purple-crying:"),
+                      emojiRun(text.indexOf("😂"), 2, "https://www.youtube.com/emoji_u1f602.png", "😂"),
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  }
+
+  it("swaps YouTube emoji for one placeholder each and keeps Unicode emoji as text", () => {
+    const [comment] = parseCommentsPage(page, "vid").comments
+    expect(comment?.text).toBe("\ue000 1:05 that face \ue000\ue000 😂")
+    expect(comment?.emojis).toEqual({
+      "\ue000": { url: "https://yt3.ggpht.com/crying?big", label: ":face-purple-crying:" },
+    })
+  })
+
+  it("moves timestamp offsets past the replaced shortcodes", () => {
+    const [comment] = parseCommentsPage(page, "vid").comments
+    if (!comment) throw new Error("no comment")
+    expect(comment.timestamps).toEqual([{ seconds: 65, index: 2, length: 4 }])
+    const [cue] = cuesFromComments([comment])
+    expect(cue?.text).toBe("\ue000 that face \ue000\ue000 😂")
+    expect(Object.keys(cue?.emojis ?? {})).toEqual(["\ue000"])
   })
 })

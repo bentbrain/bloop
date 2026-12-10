@@ -9,12 +9,20 @@ export interface CommentTimestamp {
   length: number
 }
 
+/** A YouTube emoji, such as :face-purple-crying:, drawn as an image. */
+export interface CommentEmoji {
+  url: string
+  label: string
+}
+
 export interface VideoComment {
   id: string
+  /** The comment text. Each YouTube emoji is one Private Use Area character, a key of `emojis`. */
   text: string
   author: string
   likes: number
   timestamps: CommentTimestamp[]
+  emojis?: Record<string, CommentEmoji>
 }
 
 const commandRunSchema = z.object({
@@ -33,6 +41,21 @@ const commandRunSchema = z.object({
     .optional(),
 })
 
+const attachmentRunSchema = z.object({
+  startIndex: z.number(),
+  length: z.number(),
+  element: z.object({
+    type: z.object({
+      imageType: z.object({
+        image: z.object({ sources: z.array(z.object({ url: z.string(), width: z.number().optional() })) }),
+      }),
+    }),
+    properties: z
+      .object({ accessibilityProperties: z.object({ label: z.string().optional() }).optional() })
+      .optional(),
+  }),
+})
+
 const commentEntitySchema = z.object({
   properties: z.object({
     commentId: z.string(),
@@ -40,6 +63,7 @@ const commentEntitySchema = z.object({
     content: z.object({
       content: z.string(),
       commandRuns: z.array(commandRunSchema).optional(),
+      attachmentRuns: z.array(z.unknown()).optional(),
     }),
   }),
   author: z.object({ displayName: z.string() }).optional(),
@@ -97,6 +121,50 @@ function findNextToken(json: unknown) {
   return token
 }
 
+/** First character of the Unicode Private Use Area, which stands in for YouTube emoji in comment text. */
+const EMOJI_BASE = 0xe000
+
+/**
+ * Replaces YouTube's own emoji, which arrive as shortcodes like ":face-purple-crying:"
+ * with an image attached, by one placeholder character each. Unicode emoji such as 😂
+ * also carry an image, but already render as text, so they stay. Returns the new text
+ * and a function that moves an offset in the old text to the new one.
+ */
+function replaceEmoji(text: string, runs: unknown[]) {
+  const emojis: Record<string, CommentEmoji> = {}
+  const byShortcode = new Map<string, string>()
+  const replaced: { index: number; length: number; char: string }[] = []
+  for (const value of runs) {
+    const run = attachmentRunSchema.safeParse(value)
+    if (!run.success) continue
+    const { startIndex, length, element } = run.data
+    const shortcode = text.slice(startIndex, startIndex + length)
+    if (shortcode.length < 3 || /\p{Extended_Pictographic}/u.test(shortcode)) continue
+    const source = element.type.imageType.image.sources.reduce((best, s) => ((s.width ?? 0) > (best.width ?? 0) ? s : best))
+    let char = byShortcode.get(shortcode)
+    if (!char) {
+      char = String.fromCharCode(EMOJI_BASE + byShortcode.size)
+      byShortcode.set(shortcode, char)
+      const label = element.properties?.accessibilityProperties?.label ?? shortcode
+      emojis[char] = { url: source.url, label }
+    }
+    replaced.push({ index: startIndex, length, char })
+  }
+  if (replaced.length === 0) return { text, emojis: undefined, shift: (index: number) => index }
+  replaced.sort((a, b) => a.index - b.index)
+  let out = ""
+  let cursor = 0
+  for (const run of replaced) {
+    if (run.index < cursor) continue
+    out += text.slice(cursor, run.index) + run.char
+    cursor = run.index + run.length
+  }
+  out += text.slice(cursor)
+  const shift = (index: number) =>
+    index - replaced.filter((run) => run.index + run.length <= index).reduce((sum, run) => sum + run.length - 1, 0)
+  return { text: out, emojis, shift }
+}
+
 /** Parses one page of top-level comments from a `/next` continuation response. */
 export function parseCommentsPage(json: unknown, videoId: string) {
   const comments: VideoComment[] = []
@@ -105,19 +173,21 @@ export function parseCommentsPage(json: unknown, videoId: string) {
     if (!parsed.success) continue
     const { properties, author, toolbar } = parsed.data
     if ((properties.replyLevel ?? 0) > 0) continue
+    const { text, emojis, shift } = replaceEmoji(properties.content.content, properties.content.attachmentRuns ?? [])
     const timestamps: CommentTimestamp[] = []
     for (const run of properties.content.commandRuns ?? []) {
       const endpoint = run.onTap?.innertubeCommand?.watchEndpoint
       if (endpoint?.startTimeSeconds === undefined) continue
       if (endpoint.videoId && endpoint.videoId !== videoId) continue
-      timestamps.push({ seconds: endpoint.startTimeSeconds, index: run.startIndex, length: run.length })
+      timestamps.push({ seconds: endpoint.startTimeSeconds, index: shift(run.startIndex), length: run.length })
     }
     comments.push({
       id: properties.commentId,
-      text: properties.content.content,
+      text,
       author: author?.displayName ?? "",
       likes: parseCount(toolbar?.likeCountNotliked),
       timestamps,
+      ...(emojis ? { emojis } : {}),
     })
   }
   return { comments, nextToken: findNextToken(json) }

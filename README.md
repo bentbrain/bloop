@@ -45,6 +45,15 @@ Then load `.output/chrome-mv3` with **Load unpacked** as above. `pnpm zip` build
 - **Live chat replay** adds chat messages on past livestreams and premieres.
 - **Place untimed comments** chooses how comments without a timestamp get placed: Off, Keywords or On-device AI.
 
+## Bubbles
+
+Point at a bubble to keep it on screen. Comment bubbles have two buttons:
+
+- **Like** likes the comment from your YouTube account and shows its like count. Press it again to remove the like. It appears when you're signed in to YouTube.
+- **Open** opens the comment on YouTube in a new tab, pinned to the top of the comments, and pauses the video you're watching.
+
+Chat bubbles have neither, because chat messages have no link of their own.
+
 ## How it finds the moment
 
 1. **Timestamped comments.** A comment like "2:34 the dog walking in" becomes a bubble at 2:34 that reads "the dog walking in". A comment that lists several timestamps gives one bubble per line.
@@ -61,7 +70,9 @@ On-device matching needs Chrome 138 or later on Windows, macOS 13+, Linux or a C
 
 ## Data and permissions
 
-Bloop calls `youtube.com/youtubei/v1/*`, the same API the YouTube website uses, without cookies. It sees what a signed-out visitor sees and never acts on your account. YouTube doesn't document this API and can change it, which may stop comments or transcripts loading until Bloop is updated.
+Bloop calls `youtube.com/youtubei/v1/*`, the same API the YouTube website uses. Loading comments, transcripts and chat happens without cookies, so Bloop sees what a signed-out visitor sees.
+
+Pressing **Like** on a bubble is the one time Bloop uses your YouTube sign-in. It sends your session cookies, as the YouTube page does, to load that comment's like button and press it. Nothing else acts on your account. YouTube doesn't document this API and can change it, which may stop comments, transcripts or likes working until Bloop is updated.
 
 Settings sync through your Chrome profile. Cached results stay in the extension's local storage. The only permission is `storage`, plus access to `www.youtube.com` for the content script.
 
