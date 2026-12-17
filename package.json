@@ -17,8 +17,8 @@
     "postinstall": "wxt prepare"
   },
   "dependencies": {
-    "@ui-sdk/core": "0.1.0-beta.24",
-    "@ui-sdk/react": "0.1.0-beta.24",
+    "@ui-sdk/core": "0.1.0-beta.25",
+    "@ui-sdk/react": "0.1.0-beta.25",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "react": "^19.3.1",
@@ -29,8 +29,8 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/chrome": "^0.3.10",
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@wxt-dev/module-react": "^1.2.2",
     "tailwindcss": "^4.3.5",
