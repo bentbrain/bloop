@@ -14,7 +14,7 @@ The demo uses a mock video and made-up comments.
 2. Unzip it into a folder you'll keep. Chrome loads the extension from that folder each time it starts.
 3. Open `chrome://extensions` and turn on **Developer mode** (top right).
 4. Click **Load unpacked** and choose the unzipped folder, the one that contains `manifest.json`.
-5. Open any YouTube video. Bubbles start appearing once the comments load, usually within a few seconds.
+5. Open a video on a YouTube watch page (`youtube.com/watch`). Bubbles start appearing once the comments load, usually within a few seconds.
 
 Pin Bloop from the puzzle-piece menu to reach its settings.
 
@@ -47,7 +47,7 @@ Then load `.output/chrome-mv3` with **Load unpacked** as above. `pnpm zip` build
 
 ## Bubbles
 
-Point at a bubble to keep it on screen. Comment bubbles have two buttons:
+Point at a comment bubble to keep it on screen. Comment bubbles have two buttons:
 
 - **Like** likes the comment from your YouTube account and shows its like count. Press it again to remove the like. It appears when you're signed in to YouTube.
 - **Open** opens the comment on YouTube in a new tab, pinned to the top of the comments, and pauses the video you're watching.
@@ -66,7 +66,7 @@ When several comments compete for the same moment, timestamped comments and comm
 
 ### Gemini Nano
 
-On-device matching needs Chrome 138 or later on Windows, macOS 13+, Linux or a Chromebook Plus, 22 GB of free disk, and either a GPU with more than 4 GB of VRAM or 16 GB of RAM. Open the Bloop popup, choose **On-device AI** and press **Download Gemini Nano**. Chrome downloads the model once. Until it's ready, Bloop matches by keywords.
+On-device matching needs Chrome 138 or later on Windows, macOS 13+, Linux or a Chromebook Plus, 22 GB of free disk, and either a GPU with more than 4 GB of VRAM or 16 GB of RAM and 4 CPU cores. Open the Bloop popup, choose **On-device AI** and press **Download Gemini Nano**. Chrome downloads the model once. Until it's ready, Bloop matches by keywords.
 
 ## Data and permissions
 
