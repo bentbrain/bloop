@@ -41,7 +41,7 @@ Then load `.output/chrome-mv3` with **Load unpacked** as above. `pnpm zip` build
 - **Bloop sound** plays a short pop with each bubble. Chrome keeps it silent until you've clicked somewhere on the page.
 - **How busy** sets how many bubbles share the screen: one, two or three.
 - **Time on screen** sets how long a bubble stays up. Longer comments stay a little longer.
-- **Comments to read** sets how many top-level comments Bloop reads, from 20 to 1,000. Bloop reads the most liked first and skips replies. More comments find more moments but take longer to load.
+- **Comments to read** sets roughly how many top-level comments Bloop reads, from about 20 to 1,000. Bloop reads them in YouTube's Top comments order and skips replies. More comments find more moments but take longer to load.
 - **Live chat replay** adds chat messages on past livestreams and premieres.
 - **Place untimed comments** chooses how comments without a timestamp get placed: Off, Keywords or On-device AI.
 
@@ -62,7 +62,7 @@ Chat bubbles have neither, because chat messages have no link of their own.
    - **Keywords** scores each 30-second stretch of transcript against the comment (TF-IDF) and keeps only clear winners. It takes milliseconds and works in any Chrome.
    - **On-device AI** adds Chrome's built-in Gemini Nano through the Prompt API. Keyword matches appear first. Nano then checks up to 150 of the most liked comments that keywords missed or placed weakly, and its answers replace theirs as each batch finishes. Comments and transcript stay on your computer.
 
-When several comments compete for the same moment, the most liked one wins. Results for each video are cached for six hours, so a rewatch starts instantly.
+When several comments compete for the same moment, timestamped comments and comments with more likes take priority. Results for each video are cached for six hours, so a rewatch starts instantly.
 
 ### Gemini Nano
 
@@ -84,6 +84,8 @@ pnpm test         # unit tests
 pnpm typecheck
 LIVE=1 pnpm vitest run tests/live.test.ts   # fetches a real video's comments and transcript
 ```
+
+The live test uses a default video. Set `LIVE_VIDEO` to a video ID to test another one.
 
 - `lib/youtube/` reads YouTube's web API: watch data, comment pages, the transcript panel and chat replay.
 - `lib/matching/` holds the keyword and Gemini Nano matchers.
